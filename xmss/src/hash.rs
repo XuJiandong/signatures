@@ -16,6 +16,9 @@ const XMSS_HASH_PADDING_HASH: u64 = 2;
 const XMSS_HASH_PADDING_PRF: u64 = 3;
 const XMSS_HASH_PADDING_PRF_KEYGEN: u64 = 4;
 
+// Both the hash output and its domain-separation prefix are at most 64 bytes.
+const MAX_N: usize = 64;
+
 pub(crate) fn addr_to_bytes(bytes: &mut [u8], addr: &[u32; 8]) {
     for i in 0..8 {
         ull_to_bytes(&mut bytes[i * 4..i * 4 + 4], addr[i] as u64);
@@ -73,13 +76,24 @@ pub(crate) fn prf(
     let buf_len = padding_len + n + 32;
     let mut buf = vec![0u8; buf_len];
 
-    ull_to_bytes(&mut buf[..padding_len], XMSS_HASH_PADDING_PRF);
-    buf[padding_len..padding_len + n].copy_from_slice(&key[..n]);
-    buf[padding_len + n..padding_len + n + 32].copy_from_slice(input);
-
-    let result = core_hash(params, out, &buf);
+    let result = prf_with_buffer(params, out, input, key, &mut buf);
     buf.zeroize();
     result
+}
+
+fn prf_with_buffer(
+    params: &XmssParams,
+    out: &mut [u8],
+    input: &[u8; 32],
+    key: &[u8],
+    buf: &mut [u8],
+) -> XmssResult<()> {
+    let n = params.n as usize;
+    let padding_len = params.padding_len as usize;
+    ull_to_bytes(&mut buf[..padding_len], XMSS_HASH_PADDING_PRF);
+    buf[padding_len..padding_len + n].copy_from_slice(&key[..n]);
+    buf[padding_len + n..].copy_from_slice(input);
+    core_hash(params, out, buf)
 }
 
 /// Computes PRF_keygen(key, in), for a key of params.n bytes,
@@ -172,39 +186,40 @@ pub(crate) fn thash_h(
     core_hash(params, out, &buf)
 }
 
-/// Tree hash function for WOTS chains (single n-byte input).
+/// Advances a WOTS chain value by one step in place.
 pub(crate) fn thash_f(
     params: &XmssParams,
-    out: &mut [u8],
-    input: &[u8],
+    value: &mut [u8],
     pub_seed: &[u8],
     addr: &mut [u32; 8],
 ) -> XmssResult<()> {
     let n = params.n as usize;
     let padding_len = params.padding_len as usize;
-    let buf_len = padding_len + 2 * n;
-    let mut buf = vec![0u8; buf_len];
-    let mut bitmask = vec![0u8; n];
+    let mut buf = [0u8; 3 * MAX_N];
+    let buf = &mut buf[..padding_len + 2 * n];
+    let mut prf_buf = [0u8; 2 * MAX_N + 32];
+    let prf_buf = &mut prf_buf[..padding_len + n + 32];
     let mut addr_as_bytes = [0u8; 32];
 
     ull_to_bytes(&mut buf[..padding_len], XMSS_HASH_PADDING_F);
 
     set_key_and_mask(addr, 0);
     addr_to_bytes(&mut addr_as_bytes, addr);
-    prf(
+    prf_with_buffer(
         params,
         &mut buf[padding_len..padding_len + n],
         &addr_as_bytes,
         pub_seed,
+        prf_buf,
     )?;
 
     set_key_and_mask(addr, 1);
     addr_to_bytes(&mut addr_as_bytes, addr);
-    prf(params, &mut bitmask, &addr_as_bytes, pub_seed)?;
-
-    for i in 0..n {
-        buf[padding_len + n + i] = input[i] ^ bitmask[i];
+    let masked = &mut buf[padding_len + n..];
+    prf_with_buffer(params, masked, &addr_as_bytes, pub_seed, prf_buf)?;
+    for (byte, input) in masked.iter_mut().zip(value.iter()) {
+        *byte ^= input;
     }
 
-    core_hash(params, out, &buf)
+    core_hash(params, value, buf)
 }

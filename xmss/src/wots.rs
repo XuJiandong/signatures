@@ -32,27 +32,19 @@ fn expand_seed(
     Ok(())
 }
 
-/// Computes the chaining function.
-/// Interprets `input` as start-th value of the chain.
+/// Advances the chain in place from its `start`-th value.
 fn gen_chain(
     params: &XmssParams,
-    out: &mut [u8],
-    input: &[u8],
+    value: &mut [u8],
     start: u32,
     steps: u32,
     pub_seed: &[u8],
     addr: &mut [u32; 8],
 ) -> XmssResult<()> {
-    let n = params.n as usize;
-
-    out[..n].copy_from_slice(&input[..n]);
-
     let mut i = start;
     while i < start + steps && i < params.wots_w {
         set_hash_addr(addr, i);
-        let mut tmp = vec![0u8; n];
-        tmp.copy_from_slice(&out[..n]);
-        thash_f(params, out, &tmp, pub_seed, addr)?;
+        thash_f(params, value, pub_seed, addr)?;
         i += 1;
     }
     Ok(())
@@ -119,12 +111,9 @@ pub fn wots_pkgen(
     for i in 0..params.wots_len as usize {
         #[allow(clippy::cast_possible_truncation)]
         set_chain_addr(addr, i as u32);
-        let mut tmp = vec![0u8; n];
-        tmp.copy_from_slice(&pk[i * n..(i + 1) * n]);
         gen_chain(
             params,
-            &mut pk[i * n..],
-            &tmp,
+            &mut pk[i * n..(i + 1) * n],
             0,
             params.wots_w - 1,
             pub_seed,
@@ -154,12 +143,9 @@ pub fn wots_sign(
     for i in 0..params.wots_len as usize {
         #[allow(clippy::cast_possible_truncation)]
         set_chain_addr(addr, i as u32);
-        let mut tmp = vec![0u8; n];
-        tmp.copy_from_slice(&sig[i * n..(i + 1) * n]);
         gen_chain(
             params,
-            &mut sig[i * n..],
-            &tmp,
+            &mut sig[i * n..(i + 1) * n],
             0,
             lengths[i],
             pub_seed,
@@ -186,10 +172,11 @@ pub fn wots_pk_from_sig(
     for i in 0..params.wots_len as usize {
         #[allow(clippy::cast_possible_truncation)]
         set_chain_addr(addr, i as u32);
+        let chain = &mut pk[i * n..(i + 1) * n];
+        chain.copy_from_slice(&sig[i * n..(i + 1) * n]);
         gen_chain(
             params,
-            &mut pk[i * n..],
-            &sig[i * n..],
+            chain,
             lengths[i],
             params.wots_w - 1 - lengths[i],
             pub_seed,
