@@ -1,0 +1,21 @@
+[package]
+name = "verifybench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Keep concrete curve crates out of the generic ECDSA workspace.
+[workspace]
+
+[[bench]]
+name = "verify"
+path = "verify.rs"
+harness = false
+
+[dev-dependencies]
+ecdsa = { path = "../..", features = ["alloc"] }
+p384 = "=0.14.0"
+p521 = "=0.14.1"
+
+[patch.crates-io]
+ecdsa = { path = "../.." }
