@@ -1,3 +1,4 @@
+use ecdsa::VerificationTableSize;
 use ecdsa::signature::{Signer, Verifier};
 use std::{hint::black_box, time::Instant};
 macro_rules! bench {
@@ -10,26 +11,14 @@ macro_rules! bench {
         });
         let vk = sk.verifying_key();
         let sigs: Vec<Signature> = (0..128u8).map(|i| sk.sign(&[i])).collect();
-        let start = Instant::now();
-        let key = vk.prepare();
-        let setup = start.elapsed();
-        for (i, s) in sigs.iter().enumerate() {
-            assert!(key.verify(&[i as u8 + 1], s).is_err());
-        }
-        use ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
-        for n in [32, 48, 64, 66, 80] {
-            let mut h = vec![255; n];
-            let s: Signature = sk.sign_prehash(&h).unwrap();
-            key.verify_prehash(&h, &s).unwrap();
-            h[0] = 0;
-            assert!(key.verify_prehash(&h, &s).is_err());
-        }
         let measure = |verifier: &dyn Verifier<Signature>| {
             let mut samples = [0.0; 5];
             for sample in &mut samples {
                 let start = Instant::now();
                 for (i, sig) in sigs.iter().enumerate() {
-                    black_box(verifier).verify(&[i as u8], black_box(sig)).unwrap();
+                    black_box(verifier)
+                        .verify(&[i as u8], black_box(sig))
+                        .unwrap();
                 }
                 *sample = start.elapsed().as_secs_f64() * 1e6 / sigs.len() as f64;
             }
@@ -37,9 +26,38 @@ macro_rules! bench {
             samples[2]
         };
         let baseline = measure(vk);
-        let prepared = measure(&key);
-        println!("{}  setup {setup:.2?}  baseline {baseline:.2} µs  prepared {prepared:.2} µs  speedup {:.2}×",
-            stringify!($p), baseline / prepared);
+        println!("{} baseline {baseline:.2} µs", stringify!($p));
+        use VerificationTableSize::*;
+        vk.prepare().verify(&[0], &sigs[0]).unwrap();
+        for size in [
+            Full,
+            Half,
+            Quarter,
+            Eighth,
+            Sixteenth,
+            ThirtySecond,
+            SixtyFourth,
+        ] {
+            let start = Instant::now();
+            let key = vk.prepare_with_size(size);
+            let setup = start.elapsed();
+            for (i, s) in sigs.iter().enumerate() {
+                assert!(key.verify(&[i as u8 + 1], s).is_err());
+            }
+            use ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
+            for n in [32, 48, 64, 66, 80] {
+                let mut h = vec![255; n];
+                let s: Signature = sk.sign_prehash(&h).unwrap();
+                key.verify_prehash(&h, &s).unwrap();
+                h[0] = 0;
+                assert!(key.verify_prehash(&h, &s).is_err());
+            }
+            let prepared = measure(&key);
+            println!(
+                "  {size:?}  setup {setup:.2?}  prepared {prepared:.2} µs  speedup {:.2}×",
+                baseline / prepared
+            );
+        }
     }};
 }
 fn main() {
